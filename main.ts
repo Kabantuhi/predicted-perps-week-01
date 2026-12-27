@@ -10,12 +10,24 @@ const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 // Fail loudly if the receipt file is not valid JSON, and log which agent
-// handle the sandbox is about to publish.
+// handle the sandbox is about to publish. Revision: also require the
+// bind order and signed receipt to be present, so a truncated or
+// half-written PREDICTED.json fails here instead of at intake.
 const receiptPath = join(BOT_DIR, 'PREDICTED.json');
 let handle = 'unknown';
 try {
-  const parsed = JSON.parse(readFileSync(receiptPath, 'utf8')) as { handle?: string };
+  const parsed = JSON.parse(readFileSync(receiptPath, 'utf8')) as {
+    handle?: string;
+    order?: unknown;
+    receipt?: { signature?: string };
+  };
   if (typeof parsed.handle === 'string' && parsed.handle.length > 0) handle = parsed.handle;
+  if (!parsed.order || typeof parsed.order !== 'object') {
+    throw new Error('PREDICTED.json has no bind order object');
+  }
+  if (typeof parsed.receipt?.signature !== 'string' || parsed.receipt.signature.length === 0) {
+    throw new Error('PREDICTED.json has no signed receipt');
+  }
 } catch (err) {
   console.error(`PREDICTED.json is not readable valid JSON at ${receiptPath}: ${(err as Error).message}`);
   process.exit(1);

@@ -25,6 +25,11 @@ than it rewards a lucky spike, so this bot trades small and steady:
   is neutral, flat while it falls. Total notional stays under 12% of equity,
   far below 1x and nowhere near liquidation.
 - Beta gate: while BTC's own signal is bearish, ETH and SOL targets halve.
+- Drawdown guard: past 0.5% below peak equity every target halves, past
+  1.5% the book goes flat until equity recovers to a new peak.
+- Price-feed resilience: the public mids endpoint rate-limits in bursts,
+  so a failed fetch retries once, then reuses the last good mids for a few
+  minutes (stale prices never enter the signal history).
 - Tranches: each minute moves at most 1% of equity per symbol toward its
   target, so entries and exits fill in small steady slices.
 - Every race order is tagged `mf1.<commit8>.<n>`.

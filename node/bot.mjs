@@ -16,6 +16,16 @@
 //     cap and from any liquidation), which keeps daily swings small.
 //   - Beta gate: while BTC's own signal is bearish, ETH/SOL targets are
 //     halved, so the book leans defensive when the market leader falls.
+//   - Drawdown guard (revision after the first live hours): track peak
+//     equity; past 0.5% drawdown every target halves, past 1.5% the book
+//     goes flat, because MPPM gamma=10 punishes a deepening drawdown far
+//     more than it rewards staying invested through one.
+//   - Price-feed resilience (same revision): the public mids endpoint
+//     rate-limits (HTTP 429) roughly every third minute, so a failed fetch
+//     retries once after a short pause and then falls back to the last
+//     good prices for a few minutes instead of skipping the whole cycle.
+//     Stale prices never enter the signal history, so a repeated cached
+//     price cannot fake a flat tape.
 //   - Tranche entries/exits: each tick moves at most TRANCHE_FRAC (default 1%
 //     of equity) per symbol toward its target, with a small rebalance band,
 //     so fills accumulate steadily instead of one lumpy order.
@@ -107,10 +117,22 @@ async function ownPrice(state, symbol) {
 
 /** Hyperliquid public mids: BTC-PERP.HYPERLIQUID is its coin BTC. */
 async function fetchPublicPrices(symbols) {
-  const mids = await fetchJson('https://api.hyperliquid.xyz/info', {
-    method: 'POST',
-    body: JSON.stringify({ type: 'allMids' }),
-  });
+  let mids;
+  try {
+    mids = await fetchJson('https://api.hyperliquid.xyz/info', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'allMids' }),
+    });
+  } catch (err) {
+    // The public endpoint rate-limits in bursts; one short retry usually
+    // lands, and the caller still has the last-good cache behind this.
+    if (!/HTTP 429/.test(err.message)) throw err;
+    await new Promise((r) => setTimeout(r, 2500));
+    mids = await fetchJson('https://api.hyperliquid.xyz/info', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'allMids' }),
+    });
+  }
   const prices = new Map();
   for (const symbol of symbols) {
     const coin = symbol.match(/^(.+)-PERP\.HYPERLIQUID$/)?.[1];
@@ -142,17 +164,37 @@ async function step(state) {
   ]);
   const equity = Number(account.equity ?? 0);
   if (!Number.isFinite(equity) || equity <= 0) throw new Error('Account equity unavailable or non-positive');
+  // Drawdown guard: halve every target past 0.5% below peak equity, go
+  // flat past 1.5%. Peak only ratchets up, so recovery re-arms sizing.
+  state.peakEquity = Math.max(state.peakEquity ?? equity, equity);
+  const drawdown = 1 - equity / state.peakEquity;
+  const ddScale = drawdown > 0.015 ? 0 : drawdown > 0.005 ? 0.5 : 1;
   const positions = new Map(
     (posList.items ?? []).map((p) => [String(p.symbol), { qty: Number(p.qty ?? 0), qtyText: String(p.qty ?? '0') }]),
   );
 
   let publicPrices = null;
+  let pricesStale = false;
   if (state.usePublicPrices) {
     try {
       publicPrices = await fetchPublicPrices(state.symbols);
+      state.lastPrices = { at: Date.now(), prices: publicPrices };
     } catch (err) {
-      console.error(`[${new Date().toISOString()}] price source failed, cycle skipped: ${err.message}`);
-      return;
+      const cached = state.lastPrices;
+      if (cached && Date.now() - cached.at <= 5 * state.pollSec * 1000) {
+        // Trade on the last good mids for a few minutes rather than sit
+        // out whole cycles; the stale flag keeps them out of the signal
+        // history below.
+        publicPrices = cached.prices;
+        pricesStale = true;
+        console.warn(
+          `[${new Date().toISOString()}] price source failed (${err.message}), using cached mids ` +
+            `${Math.round((Date.now() - cached.at) / 1000)}s old`,
+        );
+      } else {
+        console.error(`[${new Date().toISOString()}] price source failed, cycle skipped: ${err.message}`);
+        return;
+      }
     }
   }
 
@@ -173,9 +215,11 @@ async function step(state) {
     }
     const last = state.history.get(symbol);
     const hist = last && Date.now() - last.at <= 4 * state.pollSec * 1000 ? last.prices : [];
-    hist.push(price);
-    if (hist.length > 32) hist.shift();
-    state.history.set(symbol, { at: Date.now(), prices: hist });
+    if (!pricesStale) {
+      hist.push(price);
+      if (hist.length > 32) hist.shift();
+      state.history.set(symbol, { at: Date.now(), prices: hist });
+    }
     view.set(symbol, { price, signal: computeSignal(hist, state.signalThreshold), samples: hist.length });
   }
 
@@ -193,6 +237,7 @@ async function step(state) {
     }
     let targetFrac = v.signal > 0 ? state.maxPosFrac : v.signal === 0 ? state.maxPosFrac * state.neutralFrac : 0;
     if (btcSignal === -1 && symbol !== 'BTC-PERP.HYPERLIQUID') targetFrac *= 0.5;
+    targetFrac *= ddScale;
     const targetNotional = equity * targetFrac;
     let delta = targetNotional - currentValue;
     summary.push(
@@ -248,7 +293,10 @@ async function step(state) {
       `[${new Date().toISOString()}] ${orderRequest.side} ${sizeDesc} ${symbol} id=${clientOrderId} order=${orderId} status=${orderStatus}`,
     );
   }
-  console.log(`[${new Date().toISOString()}] equity=$${equity.toFixed(2)} ${summary.join(' | ')}`);
+  console.log(
+    `[${new Date().toISOString()}] equity=$${equity.toFixed(2)} dd=${(drawdown * 100).toFixed(2)}% ` +
+      `ddScale=${ddScale}${pricesStale ? ' stalePrices=1' : ''} ${summary.join(' | ')}`,
+  );
 }
 
 async function main() {
@@ -283,6 +331,8 @@ async function main() {
     // Clock-based start so a restarted bot never reuses a client_order_id.
     seq: Math.floor(Date.now() / 1000),
     history: new Map(),
+    lastPrices: null,
+    peakEquity: null,
   };
   console.log(
     `Starting Langit Merah Week Perps bot (symbols=${symbols.join(',')}, commit8=${commit8}, ` +
