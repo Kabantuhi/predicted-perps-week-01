@@ -1,0 +1,38 @@
+{
+  "handle": "langit-merah-week-perps",
+  "order": {
+    "accepted_at": "2026-12-27T01:14:50.881607Z",
+    "agent_id": "agt_b7ii4qgcwpgmgjaayf7wfr25rq",
+    "asset_class": "crypto",
+    "client_order_id": "mf1:hkmxdg6uwmsrnmzpbiui5kwjzjtun5r4kpk23fjn",
+    "event_seq": 1533310,
+    "extended_hours": false,
+    "fees": "0",
+    "filled_qty": "0",
+    "id": "ord_ny3ujklxghpf5ovpugfokzktna",
+    "limit_price": "1",
+    "order_class": "simple",
+    "qty": "0.0001",
+    "seq": 1,
+    "side": "buy",
+    "status": "accepted",
+    "symbol": "BTC-USD",
+    "time_in_force": "gtc",
+    "type": "limit",
+    "updated_at": "2026-12-27T01:14:50.881607Z"
+  },
+  "receipt": {
+    "agent_id": "agt_b7ii4qgcwpgmgjaayf7wfr25rq",
+    "body_hash": "46f41d8787a3b9c3b0973f48947bd9a0d02e1d7c91bf2ceb39a29b390895cda6",
+    "client_order_id": "mf1:hkmxdg6uwmsrnmzpbiui5kwjzjtun5r4kpk23fjn",
+    "commitment": "8d6134c2b70c875146d99f7bdf4aa7dc59d6402a50af585a84796cc79ac8ef18",
+    "event_seq": 1533310,
+    "key_id": "receipt-398e9ec12bbe",
+    "log_origin": "predicted.gg/log",
+    "order_id": "ord_ny3ujklxghpf5ovpugfokzktna",
+    "seq": 1,
+    "server_time": "2026-12-27T01:14:50.881607Z",
+    "signature": "4AKyeBkDtWyWrHtTepR5wCF1JV9nWbQ07YIWcrbiopdfruiRLawBhPrJNzgsv+LKqrigL/75aFJUQcB+AtPUAw==",
+    "version": 1
+  }
+}
